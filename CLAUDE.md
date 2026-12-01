@@ -234,7 +234,10 @@ Reordering in the dashboard updates the same document the coach reads.
 - Appends preserve a pre-edit recovery object under `<key>.history/`, then use
   `If-Match`. Conflicts reread/reapply up to three attempts. Backup failure aborts
   the edit. Network/auth failures are visible; there is no offline write queue.
-- The AWS CLI owns credentials. `TaskCommand` uses private temporary files and
+- The AWS CLI owns credentials. On an expired SSO session `S3TaskStore` runs
+  `aws sso login` itself (`AWSLogin`: one shared attempt, 5-minute approval
+  window, 30-minute cooldown after a failure) and retries the command; the
+  `tasksAuthRequired` modal appears only when that login fails. `TaskCommand` uses private temporary files and
   a process deadline; errors omit raw AWS output and private locations.
 - Completing recurring tasks in the dashboard advances the due date instead of
   setting `done`, so they retain the existing completed-today behavior.

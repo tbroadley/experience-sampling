@@ -1191,6 +1191,33 @@ do {
     checkEqual(TaskStorageError.from(stderr: "AccessDenied for AWSReservedSSO_Example").coachError.kind,
                "tasks-unavailable", "an SSO role ARN does not make an access denial an expired token")
 
+    var expired = true, renewals = 0
+    let renewing = try S3TaskStore(uri: "s3://example-bucket/tasks.json", runner: { args in
+        if expired { return (255, Data(), Data("Error loading SSO Token: Token has expired".utf8)) }
+        try original.write(to: URL(fileURLWithPath: args[args.firstIndex(of: "--key")! + 2]))
+        return (0, Data("{\"ETag\":\"etag\"}".utf8), Data())
+    }, renewer: { _ in renewals += 1; expired = false; return true })
+    checkEqual(try renewing.read().document.rows, [row], "an expired session is renewed and the read retried")
+    checkEqual(renewals, 1, "renewal runs once per expired command")
+    let declined = try S3TaskStore(uri: "s3://example-bucket/tasks.json", runner: { _ in
+        (255, Data(), Data("ExpiredToken".utf8))
+    }, renewer: { _ in false })
+    do { _ = try declined.read(); check(false, "a declined renewal still fails") } catch let error as TaskStorageError {
+        checkEqual(error.coachError.kind, "tasks-auth-required", "a declined renewal falls back to the sign-in modal")
+    }
+
+    let login = AWSLogin()
+    var clock = Date(timeIntervalSince1970: 1_000_000), logins = 0
+    let attempt = { (ok: Bool) in login.renew(failedAt: clock, now: { clock }) { logins += 1; return ok } }
+    check(!attempt(false), "a failed login is reported")
+    check(!attempt(true), "a failed login is not repeated straight away")
+    checkEqual(logins, 1, "the cooldown stops a browser tab per focus check")
+    clock += AWSLogin.cooldown + 1
+    check(attempt(true), "login is retried once the cooldown passes")
+    let before = clock.addingTimeInterval(-1)
+    check(login.renew(failedAt: before, now: { clock }) { logins += 1; return false }, "a caller that failed before a finished login just retries")
+    checkEqual(logins, 2, "concurrent callers share one login")
+
     var writes = 0
     let broken = try S3TaskStore(uri: "s3://example-bucket/tasks.json", runner: { args in
         if args[1] == "get-object" { return (1, Data(), Data("NoSuchKey".utf8)) }
