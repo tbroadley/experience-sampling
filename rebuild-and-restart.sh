@@ -29,11 +29,16 @@ if [[ -n "$(git -C "$ROOT_DIR" status --porcelain)" ]]; then
 fi
 echo "==> Building revision $GIT_REVISION (modified: $GIT_DIRTY)"
 
+# Pin the deployment target. swiftc's default follows the toolchain, which can be
+# newer than the running macOS; LaunchServices then refuses to open the app
+# (error -10825). 14.0 is the oldest release the source compiles for.
+SWIFT_TARGET="$(uname -m)-apple-macos14.0"
+
 echo "==> Typechecking"
 # -parse-as-library: the entry point is an @main struct (so the source can also
 # be compiled as a library into the test binary); without this flag swiftc treats
 # a lone file as a script and rejects @main.
-swiftc -parse-as-library -typecheck "${SOURCES[@]}"
+swiftc -target "$SWIFT_TARGET" -parse-as-library -typecheck "${SOURCES[@]}"
 
 if command -v swiftlint >/dev/null 2>&1; then
   echo "==> Linting with swiftlint"
@@ -67,7 +72,7 @@ plutil -insert ExperienceSamplingGitDirty -bool "$GIT_DIRTY" "$TMP_APP/Contents/
 
 echo "==> Rebuilding binary into temporary bundle"
 mkdir -p "$(dirname "$TMP_BIN")"
-swiftc -O -parse-as-library -framework AppKit -framework SwiftUI -framework CoreMediaIO -framework CoreAudio "${SOURCES[@]}" -o "$TMP_BIN"
+swiftc -O -target "$SWIFT_TARGET" -parse-as-library -framework AppKit -framework SwiftUI -framework CoreMediaIO -framework CoreAudio "${SOURCES[@]}" -o "$TMP_BIN"
 
 echo "==> Codesigning temporary app bundle"
 # No --force: the bundle's inner binary was just rebuilt by swiftc above, so it
