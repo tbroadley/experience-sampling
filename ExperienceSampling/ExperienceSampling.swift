@@ -1766,7 +1766,10 @@ enum CoachError: Error, Equatable {
             task list. Initialize or import the list explicitly using task-store.
             """
         case .tasksAuthRequired:
-            return "The coach tried `aws sso login` itself and it was not approved in the browser. Run it in a terminal. The AWS CLI owns task-storage authentication; Google sign-in is only for Calendar."
+            return """
+            The coach tried `aws sso login` itself and it was not approved in the browser. Run it in a terminal. \
+            The AWS CLI owns task-storage authentication; Google sign-in is only for Calendar.
+            """
         case .tasksUnavailable:
             return "Reading or updating the S3 task document failed. Check AWS access and connectivity. Existing data is never replaced by an empty list."
         // The calendar advice all names the three features that are down, because
