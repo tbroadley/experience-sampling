@@ -425,6 +425,14 @@ final class PomodoroScheduler: ObservableObject {
     /// `timeRemaining` holds the frozen value; there is no wall-clock start.
     @Published private(set) var isPaused = false
 
+    /// Master switch (Settings → Pomodoro, default on). Off means no pomodoro can
+    /// start, by prompt, menu or URL, and so the focus coach, which only runs
+    /// during work sessions, never runs either. A cycle already in progress
+    /// finishes its work and break but doesn't prompt for another.
+    static var isEnabled: Bool {
+        (UserDefaults.standard.object(forKey: "pomodoroEnabled") as? Bool) ?? true
+    }
+
     var workDuration: Int { UserDefaults.standard.integer(forKey: "pomodoroWorkDuration").nonZeroOr(25) }
     var shortBreakDuration: Int { UserDefaults.standard.integer(forKey: "pomodoroShortBreak").nonZeroOr(5) }
     var longBreakDuration: Int { UserDefaults.standard.integer(forKey: "pomodoroLongBreak").nonZeroOr(15) }
@@ -3414,6 +3422,7 @@ struct SettingsView: View {
     @AppStorage("workingHoursEnd") private var workEnd = 17
     @AppStorage("averagePromptsPerDay") private var prompts = 3.0
     @AppStorage("weekendQuietMode") private var weekendQuietMode = true
+    @AppStorage("pomodoroEnabled") private var pomodoroEnabled = true
     @AppStorage("pomodoroWorkDuration") private var workDuration = 25
     @AppStorage("pomodoroShortBreak") private var shortBreak = 5
     @AppStorage("pomodoroLongBreak") private var longBreak = 15
@@ -3453,6 +3462,10 @@ struct SettingsView: View {
             .tag(0)
 
             Form {
+                Toggle("Enable pomodoros", isOn: $pomodoroEnabled)
+                Text("When off, nothing prompts you to start a pomodoro, the menu has no pomodoro controls, and the focus coach doesn't run. The start-of-day question is still asked.")
+                    .font(.caption).foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Stepper("Work session: \(workDuration) min", value: $workDuration, in: 1...60)
                 Stepper("Short break: \(shortBreak) min", value: $shortBreak, in: 1...30)
                 Stepper("Long break: \(longBreak) min", value: $longBreak, in: 5...60)
@@ -3546,14 +3559,19 @@ enum CombinedStartFocus: Hashable {
     case scale
     case startPomodoro
     case snooze
+    case done
 }
 
 struct CombinedStartOfDayView: View {
     @State private var excitement: Int?
     @FocusState private var focus: CombinedStartFocus?
     var snoozeDuration: Int
+    /// False when pomodoros are switched off: the prompt then only records the
+    /// answer, through `onDone`.
+    var offersPomodoro = true
     var onStartPomodoro: (Int) -> Void
     var onSnooze: (Int) -> Void
+    var onDone: (Int) -> Void = { _ in }
 
     var body: some View {
         VStack(spacing: 20) {
@@ -3562,19 +3580,29 @@ struct CombinedStartOfDayView: View {
             LikertScale(selectedValue: $excitement, isFocused: focus == .scale)
                 .focusable()
                 .focused($focus, equals: .scale)
-            HStack(spacing: 12) {
-                Button("Snooze \(snoozeDuration) min") {
-                    if let v = excitement { onSnooze(v) }
-                }
-                .disabled(excitement == nil)
-                .focused($focus, equals: .snooze)
-                Button("Start Pomodoro") {
-                    if let v = excitement { onStartPomodoro(v) }
+            if !offersPomodoro {
+                Button("Done") {
+                    if let v = excitement { onDone(v) }
                 }
                 .keyboardShortcut(.return, modifiers: [])
                 .disabled(excitement == nil)
                 .buttonStyle(.borderedProminent)
-                .focused($focus, equals: .startPomodoro)
+                .focused($focus, equals: .done)
+            } else {
+                HStack(spacing: 12) {
+                    Button("Snooze \(snoozeDuration) min") {
+                        if let v = excitement { onSnooze(v) }
+                    }
+                    .disabled(excitement == nil)
+                    .focused($focus, equals: .snooze)
+                    Button("Start Pomodoro") {
+                        if let v = excitement { onStartPomodoro(v) }
+                    }
+                    .keyboardShortcut(.return, modifiers: [])
+                    .disabled(excitement == nil)
+                    .buttonStyle(.borderedProminent)
+                    .focused($focus, equals: .startPomodoro)
+                }
             }
         }
         .padding(24)
@@ -4122,6 +4150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
         switch url.host {
         case "start-pomodoro":
+            guard PomodoroScheduler.isEnabled else { break }
             if pomodoroScheduler.phase != .idle {
                 pomodoroScheduler.abandon()
                 caffeinator.sessionEnded()
@@ -4427,8 +4456,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         guard pomodoroScheduler.phase == .idle, !startOfDayPromptOpen, pomodoroTransitionWindow == nil else { return }
         startOfDayPromptOpen = true
         var committed = false
+        let offersPomodoro = PomodoroScheduler.isEnabled
         let view = CombinedStartOfDayView(
             snoozeDuration: pomodoroScheduler.snoozeDuration,
+            offersPomodoro: offersPomodoro,
             onStartPomodoro: { [weak self] excitement in
                 committed = true
                 DataStore.shared.add(Response(timestamp: Date(), type: .startOfDay, excitement: excitement))
@@ -4442,6 +4473,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 self?.wakeDetector.markPomodoroPrompted()
                 self?.pomodoroScheduler.scheduleSnooze()
                 self?.closeTopModal()
+            },
+            onDone: { [weak self] excitement in
+                committed = true
+                DataStore.shared.add(Response(timestamp: Date(), type: .startOfDay, excitement: excitement))
+                self?.wakeDetector.markPomodoroPrompted()
+                self?.closeTopModal()
             }
         )
         // If closed without an answer (e.g. the native X button), don't lose the
@@ -4450,7 +4487,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         // prompt can still show again on the next wake.
         showWindow(view, allowClose: false, stealFocus: true, onClose: { [weak self] in
             self?.startOfDayPromptOpen = false
-            if !committed { self?.pomodoroScheduler.scheduleSnooze() }
+            if !committed, offersPomodoro { self?.pomodoroScheduler.scheduleSnooze() }
         })
     }
 
@@ -4469,6 +4506,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// The calendar is re-read first (bounded by a short timeout) so the cap
     /// reflects meetings moved or deleted since the last background refresh.
     private func startPomodoroNow() {
+        guard PomodoroScheduler.isEnabled else { return }
         guard pomodoroScheduler.phase == .idle, !pomodoroStartPending else { return }
         resumeTimer?.invalidate()
         resumeTimer = nil
@@ -4488,6 +4526,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// they're away from the machine. Defers around meetings and OOO, and stops entirely
     /// once the workday is over so it doesn't keep prompting after hours.
     private func showPomodoroNext() {
+        guard PomodoroScheduler.isEnabled else { return }
         guard pomodoroScheduler.phase == .idle else { return }
         guard workdayHasRoom() else { return }
         deferIfBusy { [weak self] in
@@ -4496,7 +4535,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     private func presentPomodoroNext() {
-        guard pomodoroScheduler.phase == .idle,
+        guard PomodoroScheduler.isEnabled, pomodoroScheduler.phase == .idle,
               workdayHasRoom(), !startOfDayPromptOpen,
               pomodoroTransitionWindow == nil else { return }
         let workMins = self.availableWorkMinutes()
@@ -4682,6 +4721,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         case .takeBreak: pomodoroActionMenuItem?.action = #selector(takeBreakNow)
         case .endBreak: pomodoroActionMenuItem?.action = #selector(endBreakFromMenu)
         }
+        // Switched off: no way in, but a cycle already running keeps its controls.
+        let hidden = !PomodoroScheduler.isEnabled && action == .start
+        pomodoroActionMenuItem?.isHidden = hidden
+        completedTodayMenuItem?.isHidden = hidden
         pomodoroPauseMenuItem?.isHidden = !pomodoroScheduler.canTogglePause
         pomodoroPauseMenuItem?.title = pomodoroScheduler.isPaused ? "Resume Pomodoro" : "Pause Pomodoro"
         currentTaskMenuItem?.title = "Top to-do: \(topTodo)"
