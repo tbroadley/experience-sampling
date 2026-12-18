@@ -95,6 +95,16 @@ item shows whenever `canTogglePause` (`menuAction == .abandon`); a paused
 session can still be abandoned.
 See the README for the full dropdown inventory.
 
+## Pomodoro master switch
+
+`PomodoroScheduler.isEnabled` reads `pomodoroEnabled` (default on; Settings →
+Pomodoro). Off blocks every way *into* a work session: `startPomodoroNow`,
+`showPomodoroNext`/`presentPomodoroNext`, and the `start-pomodoro` URL. The
+focus coach only starts from `onWorkStart`, so it needs no gate of its own.
+The start-of-day prompt still records excitement, with a single Done button.
+The menu hides the start control and completed-today row only while idle, so a
+cycle running when the switch is flipped keeps its controls and ends normally.
+
 ## Weekend Quiet Mode
 
 `PromptPolicy` (pure, unit-tested) gates the two self-report modals. With

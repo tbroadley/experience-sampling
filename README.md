@@ -42,6 +42,15 @@ only after a successful login:
 gws auth login --scopes https://www.googleapis.com/auth/calendar.readonly
 ```
 
+## Turning pomodoros off
+
+Settings → Pomodoro → **Enable pomodoros** (`pomodoroEnabled` in UserDefaults,
+default on) switches the pomodoro timer and the focus coach off together. While
+it is off nothing prompts for a pomodoro, the menu hides Start Pomodoro and the
+completed-today count, and `experiencesampling://start-pomodoro` does nothing.
+The start-of-day question and random check-ins continue. A pomodoro already
+running when the switch is flipped finishes its work and break as usual.
+
 ## Dropdown behavior
 
 The timer section shows one primary control:
